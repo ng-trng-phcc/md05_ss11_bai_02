@@ -1,0 +1,181 @@
+# SS11 Bai 02 — Cac lenh da thuc thi that (26/12/2026)
+# Host: openSUSE workstation, rootless Docker Engine
+# DOCKER_HOST=unix:///run/user/1000/docker.sock
+# Khong chua mat khau/token; cac lenh cua bai khac chi duoc kiem tra doc.
+
+# ---------------------------------------------------------------------------
+# 1. Khao sat moi truong & tai nguyen
+# ---------------------------------------------------------------------------
+free -h
+# total 15Gi, used 9.9Gi, available 5.4Gi
+df -h /home/white_ember
+# /dev/nvme0n1p3 460G 134G 326G 30% /home
+docker context ls
+# default *  unix:///run/user/1000/docker.sock (rootless; /var/run/docker.sock khong ton tai)
+docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+# Dang chay: rikkei-ss17-bai01-kibana, rikkei-ss17-bai01-elasticsearch, mam-flash-mssql
+# Khong co container rikkei-ss11-bai02 nao truoc khi bat dau.
+ss -tlnp | grep ':8080'
+# 0.0.0.0:8080 users:(("gunicorn",...))  -> cong 8080 host bi bai khac chiem
+python3 -c "import socket; [print(p, 'OPEN' if socket.socket().connect_ex(('127.0.0.1',p))==0 else 'free') for p in (18081,18080,3000,8080,80)]"
+# 18081 free / 18080 free / 3000 free / 8080 OPEN / 80 free
+
+# Kiem tra Exercise 01 (hoan thanh, khong sua workspace)
+git -C /home/white_ember/DevOps-Lab/md05_ss11_bai_01 remote -v
+# origin git@github.com:ng-trng-phcc/md05_ss11_bai_01.git
+git -C /home/white_ember/DevOps-Lab/md05_ss11_bai_01 log --oneline -5
+# 8f46631 26-12-26 | md05_ss11_bai_01
+ls /home/white_ember/DevOps-Lab/md05_ss11_bai_01/homework/session_11/exercise_01/
+# 11 anh PNG + linux_commands.txt + screenshots.sha256
+
+# ---------------------------------------------------------------------------
+# 2. Nghien cuu tai lieu chinh thuc (webfetch)
+# ---------------------------------------------------------------------------
+# https://nginx.org/en/docs/http/ngx_http_core_module.html
+# https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+# https://docs.nginx.com/nginx/admin-guide/web-server/reverse-proxy/
+# https://nginx.org/en/docs/http/ngx_http_realip_module.html
+# https://docs.docker.com/reference/compose-file/services/
+# Ghi ket qua vao docs/research-notes.md
+
+# ---------------------------------------------------------------------------
+# 3. Chuan bi workspace & ma nguon
+# ---------------------------------------------------------------------------
+mkdir -p /home/white_ember/DevOps-Lab/md05_ss11_bai_02/{nginx/sites-available,frontend/src,backend,scripts,docs,homework/session_11/exercise_02}
+cp /home/white_ember/DevOps-Lab/md05_ss11_bai_01/frontend/{index.html,vite.config.js,package.json,Dockerfile} /home/white_ember/DevOps-Lab/md05_ss11_bai_02/frontend/
+cp /home/white_ember/DevOps-Lab/md05_ss11_bai_01/frontend/src/main.jsx /home/white_ember/DevOps-Lab/md05_ss11_bai_02/frontend/src/main.jsx
+cp /home/white_ember/DevOps-Lab/md05_ss11_bai_01/frontend/src/styles.css /home/white_ember/DevOps-Lab/md05_ss11_bai_02/frontend/src/styles.css
+# Viet nginx/default.conf, nginx/sites-available/default, docker-compose.yml,
+# .env.example, .gitignore, frontend/server.js, frontend/src/App.jsx,
+# backend/server.js, backend/Dockerfile, scripts/*.sh, docs/*.md, README.md
+
+# ---------------------------------------------------------------------------
+# 4. Khoi dong Compose project doc lap
+# ---------------------------------------------------------------------------
+cd /home/white_ember/DevOps-Lab/md05_ss11_bai_02
+export DOCKER_HOST=unix:///run/user/1000/docker.sock
+docker compose -p rikkei-ss11-bai02 config -q
+# (khong co output, exit 0)
+docker compose -p rikkei-ss11-bai02 up -d --build
+# Built rikkei-ss11-bai02-backend:latest, rikkei-ss11-bai02-frontend:latest
+# Created network rikkei-ss11-bai02_default, started 3 containers
+docker compose -p rikkei-ss11-bai02 exec -T nginx nginx -t
+# nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+# nginx: configuration file /etc/nginx/nginx.conf test is successful
+docker compose -p rikkei-ss11-bai02 ps
+# backend / frontend: khong co published ports
+# nginx: 127.0.0.1:18081->80/tcp
+docker compose -p rikkei-ss11-bai02 exec -T nginx netstat -tlnp
+# 127.0.0.11:40673 (Docker DNS), 127.0.0.1:8080 (backend), 0.0.0.0:80 (nginx), 127.0.0.1:3000 (frontend)
+
+# Kiem tra ket noi truc tiep tu namespace dung chung
+docker compose -p rikkei-ss11-bai02 exec -T backend node -e "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+docker compose -p rikkei-ss11-bai02 exec -T frontend node -e "fetch('http://127.0.0.1:3000/frontend-health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+# ca hai exit 0
+
+# ---------------------------------------------------------------------------
+# 5. Xac minh dinh tuyen tich cuc qua Nginx
+# ---------------------------------------------------------------------------
+BASE_URL=http://127.0.0.1:18081
+curl -i "$BASE_URL/"
+curl -i "$BASE_URL/about"
+curl -i "$BASE_URL/products"
+# HTTP/1.1 200 OK, X-Upstream-App: rikkei-ss11-bai02-frontend,
+# <meta name="frontend-route" content="/" | "/about" | "/products" />
+
+curl -i "$BASE_URL/api/health"
+curl -i "$BASE_URL/api/products"
+curl -i "$BASE_URL/api/request-info"
+# HTTP/1.1 200 OK, X-Upstream-App: rikkei-ss11-bai02-backend
+# /api/health -> {"service":"api-gateway","path":"/api/health",...}
+# /api/products -> {"path":"/api/products","count":3,...}
+# /api/request-info -> {"path":"/api/request-info","peerAddress":"127.0.0.1",...}
+
+curl -sS "$BASE_URL/api/products?id=1"
+# "path": "/api/products", "query": {"id": "1"}, "count": 1
+
+curl -sS -X POST -H 'Content-Type: application/json' -d '{"probe":"ss11-bai02","n":42}' "$BASE_URL/api/echo"
+# "method": "POST", "path": "/api/echo", "body": {"probe": "ss11-bai02", "n": 42}
+
+# Hanh vi bien (khong dong nhat)
+for p in /api /api/ /apiXYZ; do curl -sS -D - "$BASE_URL$p" -o /tmp/b.txt | grep -iE 'HTTP/|X-Upstream-App:'; done
+# /api    -> HTTP/1.1 301 Moved Permanently (Nginx tu dong noi '/')
+# /api/   -> HTTP/1.1 404 Not Found, X-Upstream-App: rikkei-ss11-bai02-backend
+# /apiXYZ -> HTTP/1.1 200 OK, X-Upstream-App: rikkei-ss11-bai02-frontend
+
+# Chuyen tiep header voi Host duoc kiem soat
+curl -sS -H 'Host: ecommerce.test' "$BASE_URL/api/request-info"
+# peerAddress 127.0.0.1; host ecommerce.test; x-real-ip 172.19.0.1;
+# x-forwarded-for 172.19.0.1; x-forwarded-proto http; path /api/request-info
+docker compose -p rikkei-ss11-bai02 logs --tail=1 nginx
+# 172.19.0.1 - - [26/Dec/2026:12:09:54 +0000] "GET /api/request-info HTTP/1.1" 200 276 ...
+
+# Chuoi XFF do client tu gui (khong duoc xac thuc)
+curl -sS -H 'Host: ecommerce.test' -H 'X-Forwarded-For: 203.0.113.7' "$BASE_URL/api/request-info"
+# "x-forwarded-for": "203.0.113.7, 172.19.0.1"
+
+# Trinh duyet that (agent-browser session rieng, Chromium)
+agent-browser session id --scope worktree --prefix ss11b02
+agent-browser --session ss11b02-cd17ff03577e open http://127.0.0.1:18081/
+agent-browser --session ss11b02-cd17ff03577e snapshot -i
+# heading "Rikkei E-Commerce Frontend", cac link (/ /about /products /api/health /api/request-info)
+agent-browser --session ss11b02-cd17ff03577e screenshot /tmp/ss11b02-browser-frontend.png
+agent-browser --session ss11b02-cd17ff03577e open http://127.0.0.1:18081/api/health
+agent-browser --session ss11b02-cd17ff03577e snapshot
+# StaticText JSON cua api-gateway, peerAddress 127.0.0.1
+agent-browser --session ss11b02-cd17ff03577e screenshot /tmp/ss11b02-browser-api.png
+agent-browser --session ss11b02-cd17ff03577e close
+
+# ---------------------------------------------------------------------------
+# 6. Thí nghiệm bat buộc: A / B / C (X-Forwarded-For)
+# ---------------------------------------------------------------------------
+# Lenh chay that: bash scripts/header-trap-experiment.sh | tee /tmp/ss11b02-trap.log
+# Phase A: location /api/ co proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#   -> peerAddress 127.0.0.1, x-real-ip 172.19.0.1, x-forwarded-for 172.19.0.1
+# Phase B: go bo chi thi XFF khoi /api/ bang ghi tai cho (giu nguyen inode cua bind mount),
+#   docker compose -p rikkei-ss11-bai02 exec -T nginx nginx -t
+#   docker compose -p rikkei-ss11-bai02 exec -T nginx nginx -s reload
+#   sleep 1
+#   curl -sS -H 'Host: ecommerce.test' "$BASE_URL/api/request-info"
+#   -> peerAddress 127.0.0.1, x-real-ip 172.19.0.1, x-forwarded-for null
+#   docker compose -p rikkei-ss11-bai02 logs --tail=1 nginx
+#   -> 172.19.0.1 - - [26/Dec/2026:12:17:06 +0000] "GET /api/request-info HTTP/1.1" 200 268 ...
+# Phase C: trap restore EXIT khoi phuc nginx/default.conf, nginx -t OK, nginx -s reload OK
+#   -> peerAddress 127.0.0.1, x-forwarded-for 172.19.0.1 (da khoi phuc)
+
+# ---------------------------------------------------------------------------
+# 7. Kiem tra co lap luong (bo sung)
+# ---------------------------------------------------------------------------
+docker compose -p rikkei-ss11-bai02 stop backend
+curl -sS -o /dev/null -w 'HTTP %{http_code}\n' "$BASE_URL/"              # HTTP 200
+curl -sS -i "$BASE_URL/api/health" | head -8                            # HTTP/1.1 502 Bad Gateway
+docker compose -p rikkei-ss11-bai02 start backend
+curl -sS -o /dev/null -w 'HTTP %{http_code}\n' "$BASE_URL/api/health"   # HTTP 200 (sau khi Node bind xong)
+docker compose -p rikkei-ss11-bai02 stop frontend
+curl -sS -o /dev/null -w 'HTTP %{http_code}\n' "$BASE_URL/api/products" # HTTP 200
+docker compose -p rikkei-ss11-bai02 start frontend
+curl -sS -o /dev/null -w 'HTTP %{http_code}\n' "$BASE_URL/"              # HTTP 200
+
+# ---------------------------------------------------------------------------
+# 8. Script xac minh & anh chung cu
+# ---------------------------------------------------------------------------
+bash scripts/verify-routing.sh
+# 24 [PASS], exit 0; cuoi cung: All routing assertions passed against http://127.0.0.1:18081
+bash scripts/header-trap-experiment.sh > /tmp/ss11b02-trap-final.log 2>&1
+
+# Chup 10 anh terminal that bang Kitty + grim tren workspace rieng 28,
+# va 1 anh trinh duyt bang agent-browser (Chromium):
+hyprctl dispatch 'hl.dsp.focus({ workspace = "28" })'
+kitty --title "SS11-B02 Evidence" -o font_size=10 -o window_padding=14 -o background_opacity=1 \
+  --working-directory /home/white_ember/DevOps-Lab/md05_ss11_bai_02 sh -c 'bash /tmp/ss11b02-evidence/NN.sh; sleep 600' &
+hyprctl dispatch "hl.dsp.window.move({ window = \"address:0x...\", workspace = \"28\" })"
+grim -g '13,47 1574x840' homework/session_11/exercise_02/NN_*.png
+cp /tmp/ss11b02-browser-frontend.png homework/session_11/exercise_02/05_frontend_browser_access.png
+cp /tmp/ss11b02-browser-api.png docs/api-browser-access.png
+sha256sum homework/session_11/exercise_02/*.png | tee homework/session_11/exercise_02/screenshots.sha256
+
+# ---------------------------------------------------------------------------
+# 9. Kiem tra doc lap & chuan bi cong bo (xem README/verification-results)
+# ---------------------------------------------------------------------------
+docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
+# Cac container cua bai khac (ss17, mssql) van nguyen; khong co global docker cleanup.

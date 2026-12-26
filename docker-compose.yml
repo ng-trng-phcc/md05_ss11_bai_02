@@ -1,0 +1,30 @@
+# Independent Compose project: rikkei-ss11-bai02
+# Only Nginx publishes a loopback-only host port. Frontend and backend share
+# Nginx's network namespace (network_mode: "service:nginx"), so Nginx reaches
+# both upstreams on 127.0.0.1:3000 and 127.0.0.1:8080 as required.
+services:
+  nginx:
+    image: nginx:1.30.9-alpine
+    container_name: rikkei-ss11-bai02-nginx
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:${PROXY_HOST_PORT:-18081}:80"
+
+  frontend:
+    build:
+      context: ./frontend
+    image: rikkei-ss11-bai02-frontend:latest
+    container_name: rikkei-ss11-bai02-frontend
+    network_mode: "service:nginx"
+    depends_on:
+      - nginx
+
+  backend:
+    build:
+      context: ./backend
+    image: rikkei-ss11-bai02-backend:latest
+    container_name: rikkei-ss11-bai02-backend
+    network_mode: "service:nginx"
+    depends_on:
+      - nginx
